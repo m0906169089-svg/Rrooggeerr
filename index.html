@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>梅花易數 · Web PWA</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0f172a">
+<style>
+  :root { --gap: 10px; --pad: 14px; font-family: ui-sans-serif, system-ui, -apple-system, "Noto Sans TC", "Segoe UI", Roboto, "Helvetica Neue", Arial; }
+  body { margin: 0; padding: var(--pad); background: #0b0f1a; color: #e5e7eb; }
+  h1 { font-size: 20px; margin: 0 0 10px; }
+  h2 { font-size: 16px; margin: 14px 0 8px; color: #cbd5e1; }
+  .card { background: #0f172a; padding: var(--pad); border-radius: 12px; margin-bottom: var(--gap); border: 1px solid #1e293b; box-shadow: 0 8px 20px rgba(0,0,0,.2); }
+  .row { display: flex; flex-wrap: wrap; gap: var(--gap); }
+  .col { flex: 1 1 280px; }
+  label { display:block; font-size: 13px; opacity: .9; margin-bottom: 4px;}
+  input { width: 100%; padding: 10px; border-radius: 10px; border: 1px solid #334155; background: #0b1220; color: #e5e7eb; }
+  button { padding: 10px 14px; border: 1px solid #334155; background: #111827; color: #fff; border-radius: 10px; cursor: pointer; }
+  button:hover { background: #1f2937; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+  .lines { white-space: pre; line-height: 1.15; font-size: 18px; }
+  .tag { display:inline-block; padding: 2px 6px; border: 1px solid #334155; border-radius: 8px; margin-right: 6px; font-size: 12px; background:#0b1220;}
+  .muted { opacity:.85; }
+  .grid { display:grid; grid-template-columns: 1fr 1fr; gap: var(--gap); }
+  .sm { font-size: 12px; opacity: .9; }
+  .pill { background:#0d1820; border:1px solid #163040; color:#cfe9ff; padding:2px 6px; border-radius:999px; font-size:12px; margin-left:8px;}
+  .footer { opacity:.75; font-size:12px; margin-top:10px;}
+  .center { text-align:center; }
+</style>
+</head>
+<body>
+  <h1>梅花易數 · Web <span class="pill">PWA</span></h1>
+  <div class="card">
+    <div class="row">
+      <div class="col">
+        <h2>時間起卦</h2>
+        <label>西元年 (YYYY)</label>
+        <input id="year" type="number" placeholder="2025">
+        <label>月 (1-12)</label>
+        <input id="month" type="number" placeholder="8">
+        <label>日 (1-31)</label>
+        <input id="day" type="number" placeholder="31">
+        <label>時 (0-23)</label>
+        <input id="hour" type="number" placeholder="18">
+        <div style="margin-top:10px;">
+          <button onclick="castTime()">以時間起卦</button>
+        </div>
+      </div>
+      <div class="col">
+        <h2>數字起卦</h2>
+        <label>整數（隨機數、看到的人數等）</label>
+        <input id="seed" type="number" placeholder="例如 39">
+        <div style="margin-top:10px;">
+          <button onclick="castNum()">以整數起卦</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>結果 (Result)</h2>
+    <div id="summary" class="mono sm"></div>
+    <div class="row" style="margin-top:8px;">
+      <div class="col">
+        <div><span class="tag">本卦</span><span id="titleBase" class="muted"></span></div>
+        <div id="base" class="lines mono"></div>
+      </div>
+      <div class="col">
+        <div><span class="tag">互卦</span><span id="titleMutual" class="muted"></span></div>
+        <div id="mutual" class="lines mono"></div>
+      </div>
+    </div>
+    <div class="row" style="margin-top:8px;">
+      <div class="col">
+        <div><span class="tag">變卦</span><span id="titleChanged" class="muted"></span></div>
+        <div id="changed" class="lines mono"></div>
+      </div>
+      <div class="col">
+        <div><span class="tag">動爻</span><span id="moving" class="muted"></span></div>
+        <div id="notes" class="sm"></div>
+      </div>
+    </div>
+    <div class="center sm" style="margin-top:10px;">
+      <button onclick="installPWA()">安裝到主畫面（PWA）</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>八卦對照（Keywords）</h2>
+    <div class="grid sm">
+      <div id="kw1"></div><div id="kw2"></div><div id="kw3"></div><div id="kw4"></div>
+      <div id="kw5"></div><div id="kw6"></div><div id="kw7"></div><div id="kw8"></div>
+    </div>
+    <div class="footer">提示：上卦=(年+月+日) mod 8（0→8），下卦=(上式+時) mod 8（0→8），動爻=(上式+時) mod 6（0→6→6）。</div>
+  </div>
+
+<script>
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js');
+  });
+}
+
+let deferredPrompt;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredPrompt = e;
+});
+function installPWA() {
+  if (deferredPrompt) {
+    deferredPrompt.prompt();
+  } else {
+    alert("在瀏覽器的分享功能中選擇「加入主畫面」即可安裝。");
+  }
+}
+
+const TRIGRAMS = {
+  1: { zh:"乾", en:"Heaven", symbol:"☰", lines:[1,1,1], keys:["健、剛、創始","Leadership, initiative"] },
+  2: { zh:"兌", en:"Lake",   symbol:"☱", lines:[0,1,1], keys:["悅、口、交流","Joy, speech, negotiation"] },
+  3: { zh:"離", en:"Fire",   symbol:"☲", lines:[1,0,1], keys:["明、附麗、火","Clarity, visibility"] },
+  4: { zh:"震", en:"Thunder",symbol:"☳", lines:[0,0,1], keys:["動、驚雷、啟動","Movement, trigger"] },
+  5: { zh:"巽", en:"Wind",   symbol:"☴", lines:[1,1,0], keys:["入、漸進、柔順","Penetration, gradual"] },
+  6: { zh:"坎", en:"Water",  symbol:"☵", lines:[0,1,0], keys:["險、陷、流動","Risk, difficulty"] },
+  7: { zh:"艮", en:"Mountain",symbol:"☶",lines:[1,0,0], keys:["止、界限、靜","Stop, boundary"] },
+  8: { zh:"坤", en:"Earth",  symbol:"☷", lines:[0,0,0], keys:["順、承載、滋養","Receptive, support"] },
+};
+function mod1toN(x, n) { let r = x % n; return r === 0 ? n : r; }
+function composeHex(lowerNum, upperNum) {
+  const lower = TRIGRAMS[lowerNum].lines;
+  const upper = TRIGRAMS[upperNum].lines;
+  return lower.concat(upper);
+}
+function flipLine(lines, idx1to6) { const i = idx1to6 - 1; const out = lines.slice(); out[i] = 1 - out[i]; return out; }
+function linesToTriNum(lines3) { for (let k=1;k<=8;k++){ const t=TRIGRAMS[k].lines; if (t[0]===lines3[0]&&t[1]===lines3[1]&&t[2]===lines3[2]) return k;} throw new Error("Unknown trigram"); }
+function hexToUpperLower(lines6) { const lower = lines6.slice(0,3); const upper = lines6.slice(3,6); return [ linesToTriNum(lower), linesToTriNum(upper) ]; }
+function mutualHex(lines6) { const lower3 = lines6.slice(1,4); const upper3 = lines6.slice(2,5); const ln = linesToTriNum(lower3); const un = linesToTriNum(upper3); return composeHex(ln, un); }
+function pretty(lines6) { let s=""; for (let i=5;i>=0;i--){ s += (lines6[i]===1 ? "━━━" : "━ ━") + "\n"; } return s; }
+function title(upperNum, lowerNum) { const up=TRIGRAMS[upperNum], lo=TRIGRAMS[lowerNum]; return `${up.zh}上${lo.zh}下  (${up.symbol} over ${lo.symbol})`; }
+
+function updateKW() {
+  for (let i=1;i<=8;i++) {
+    const t = TRIGRAMS[i];
+    const el = document.getElementById("kw"+i);
+    el.innerHTML = `<div class="tag">${t.zh} ${t.symbol}</div><div>${t.keys[0]}</div><div>${t.keys[1]}</div>`;
+  }
+}
+function showResult(method, upper, lower, moving, base, changed, mutual) {
+  const [lowB, upB] = hexToUpperLower(base);
+  const [lowC, upC] = hexToUpperLower(changed);
+  const [lowH, upH] = hexToUpperLower(mutual);
+
+  document.getElementById("summary").textContent =
+    `起卦方式: ${method} | 上卦: ${TRIGRAMS[upper].zh}(${TRIGRAMS[upper].symbol})  下卦: ${TRIGRAMS[lower].zh}(${TRIGRAMS[lower].symbol})  動爻: 第${moving}爻（自下而上數）`;
+
+  document.getElementById("titleBase").textContent = title(upB, lowB);
+  document.getElementById("base").textContent = pretty(base);
+
+  document.getElementById("titleMutual").textContent = title(upH, lowH);
+  document.getElementById("mutual").textContent = pretty(mutual);
+
+  document.getElementById("titleChanged").textContent = title(upC, lowC);
+  document.getElementById("changed").textContent = pretty(changed);
+
+  document.getElementById("moving").textContent = `第 ${moving} 爻`;
+  document.getElementById("notes").innerHTML =
+    `<div>占斷 Tips：先觀卦象（坎=險、離=明…），再結合你的問題與直覺。</div>`;
+}
+function castTime() {
+  const y = parseInt(document.getElementById("year").value, 10);
+  const m = parseInt(document.getElementById("month").value, 10);
+  const d = parseInt(document.getElementById("day").value, 10);
+  const h = parseInt(document.getElementById("hour").value, 10);
+  if (isNaN(y)||isNaN(m)||isNaN(d)||isNaN(h)) { alert("請完整輸入 年/月/日/時"); return; }
+  const n1 = y + m + d, n2 = n1 + h;
+  const upper = mod1toN(n1, 8), lower = mod1toN(n2, 8), moving = mod1toN(n2, 6);
+  const base = composeHex(lower, upper), changed = flipLine(base, moving), hu = mutualHex(base);
+  showResult("time", upper, lower, moving, base, changed, hu);
+}
+function castNum() {
+  const seed = parseInt(document.getElementById("seed").value, 10);
+  if (isNaN(seed)) { alert("請輸入整數"); return; }
+  const upper = mod1toN(seed, 8), lower = mod1toN(seed+1, 8), moving = mod1toN(seed, 6);
+  const base = composeHex(lower, upper), changed = flipLine(base, moving), hu = mutualHex(base);
+  showResult("number", upper, lower, moving, base, changed, hu);
+}
+updateKW();
+</script>
+</body>
+</html>
